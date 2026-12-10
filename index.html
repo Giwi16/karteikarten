@@ -1118,6 +1118,56 @@
         downloadAnchor.remove();
     }
 
+    function normalizeCardKey(row) {
+        return JSON.stringify([
+            (row.cat || "").trim().toLowerCase(),
+            (row.q || "").trim().toLowerCase(),
+            (row.a || "").trim().toLowerCase(),
+            (row.img_url || "").trim()
+        ]);
+    }
+
+    async function deduplicateExistingCards(existingCards) {
+        const seen = new Set();
+        const duplicateIds = [];
+        const duplicateImgPaths = [];
+
+        for (const card of existingCards) {
+            const key = normalizeCardKey(card);
+            if (seen.has(key)) {
+                duplicateIds.push(card.id);
+                if (card.img_path) {
+                    duplicateImgPaths.push(card.img_path);
+                }
+            } else {
+                seen.add(key);
+            }
+        }
+
+        if (duplicateIds.length > 0) {
+            const { error: delError } = await supabaseClient
+                .from("cards")
+                .delete()
+                .in("id", duplicateIds);
+
+            if (delError) {
+                throw delError;
+            }
+
+            if (duplicateImgPaths.length > 0) {
+                const { error: imgErr } = await supabaseClient
+                    .storage
+                    .from(STORAGE_BUCKET)
+                    .remove(duplicateImgPaths);
+                if (imgErr) {
+                    console.warn("Konnte doppelte Bilder nicht aus Storage löschen:", imgErr.message);
+                }
+            }
+        }
+
+        return { seen, removedCount: duplicateIds.length };
+    }
+
     function importData(event) {
         if (!supabaseClient) {
             alert("Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY im Code eintragen.");
@@ -1138,7 +1188,7 @@
                     return;
                 }
 
-                const rowsToInsert = imported
+                const validImported = imported
                     .filter(item => item && typeof item.q === "string" && typeof item.a === "string" && item.q.trim() && item.a.trim())
                     .map(item => ({
                         cat: typeof item.cat === "string" ? item.cat.trim() : "",
@@ -1148,28 +1198,64 @@
                         img_path: typeof item.img_path === "string" ? item.img_path.trim() : ""
                     }));
 
-                if (rowsToInsert.length === 0) {
+                if (validImported.length === 0) {
                     alert("Keine gültigen Karten in der JSON-Datei gefunden.");
                     return;
                 }
 
                 setButtonsDisabled(true);
-                const { error } = await supabaseClient
-                    .from("cards")
-                    .insert(rowsToInsert);
-                setButtonsDisabled(false);
 
-                if (error) {
-                    alert("Fehler beim Import in Supabase: " + error.message);
-                    return;
+                // Aktuellen Stand aus Supabase holen und bestehende Exakt-Duplikate bereinigen
+                const { data: currentRows, error: fetchError } = await supabaseClient
+                    .from("cards")
+                    .select("id, cat, q, a, img_url, img_path")
+                    .order("id", { ascending: true });
+
+                if (fetchError) {
+                    throw fetchError;
+                }
+
+                const { seen, removedCount } = await deduplicateExistingCards(currentRows || []);
+
+                // Nur Karten einfügen, die weder im Pool noch mehrfach im Backup vorkommen
+                const rowsToInsert = [];
+                let skippedDuplicates = 0;
+
+                for (const row of validImported) {
+                    const key = normalizeCardKey(row);
+                    if (seen.has(key)) {
+                        skippedDuplicates++;
+                    } else {
+                        seen.add(key);
+                        rowsToInsert.push(row);
+                    }
+                }
+
+                if (rowsToInsert.length > 0) {
+                    const { error: insertError } = await supabaseClient
+                        .from("cards")
+                        .insert(rowsToInsert);
+
+                    if (insertError) {
+                        throw insertError;
+                    }
                 }
 
                 await loadCardsFromSupabase();
-                alert(`${rowsToInsert.length} Karten in den gemeinsamen Pool importiert!`);
+
+                const parts = [`${rowsToInsert.length} neue Karten importiert`];
+                if (skippedDuplicates > 0) {
+                    parts.push(`${skippedDuplicates} doppelte aus Backup übersprungen`);
+                }
+                if (removedCount > 0) {
+                    parts.push(`${removedCount} bestehende Exakt-Duplikate im Pool entfernt`);
+                }
+                alert("Import abgeschlossen: " + parts.join(", ") + ".");
             } catch (err) {
-                setButtonsDisabled(false);
-                alert("Fehler beim Lesen der Datei.");
+                console.error("Import Error:", err);
+                alert("Fehler beim Import/Bereinigen: " + (err.message || err));
             } finally {
+                setButtonsDisabled(false);
                 event.target.value = "";
             }
         };
