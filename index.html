@@ -45,6 +45,16 @@
             text-align: center;
         }
 
+        .status-bar {
+            text-align: center;
+            font-size: 0.85rem;
+            color: #555;
+            background: #f0f4f8;
+            padding: 6px 12px;
+            border-radius: 6px;
+            margin-bottom: 14px;
+        }
+
         .nav {
             display: flex;
             justify-content: space-around;
@@ -139,11 +149,11 @@
 
         textarea {
             resize: vertical;
-            min-height: 200px; 
+            min-height: 200px;
         }
 
         #edit-input-a {
-            min-height: 220px; 
+            min-height: 220px;
         }
 
         button.btn {
@@ -159,8 +169,13 @@
             transition: background 0.2s;
         }
 
-        button.btn:hover {
+        button.btn:hover:not(:disabled) {
             background-color: var(--primary-hover);
+        }
+
+        button.btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
         }
 
         .btn-row {
@@ -169,13 +184,13 @@
         }
 
         .btn-success { background-color: var(--success); }
-        .btn-success:hover { background-color: #1b5e20; }
-        
+        .btn-success:hover:not(:disabled) { background-color: #1b5e20; }
+
         .btn-danger { background-color: var(--danger); }
-        .btn-danger:hover { background-color: #8e0000; }
+        .btn-danger:hover:not(:disabled) { background-color: #8e0000; }
 
         .btn-warning { background-color: var(--warning); }
-        .btn-warning:hover { background-color: #bf360c; }
+        .btn-warning:hover:not(:disabled) { background-color: #bf360c; }
 
         .answer-box {
             background: #eef2f5;
@@ -257,12 +272,14 @@
             margin-bottom: 20px;
         }
     </style>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
 
 <div class="container">
     <h1>Karteikarten</h1>
-    
+    <div class="status-bar" id="sync-status">Verbinde mit Fragenpool...</div>
+
     <div class="nav">
         <button onclick="switchView('study')" id="nav-study" class="active">Lernen</button>
         <button onclick="switchView('manage')" id="nav-manage">Karten verwalten</button>
@@ -270,7 +287,7 @@
 
     <!-- LERN-VIEW -->
     <div id="view-study" class="view active">
-        
+
         <div class="filter-section">
             <label for="study-category-filter" style="white-space: nowrap; font-weight: bold;">Kategorie:</label>
             <select id="study-category-filter" onchange="initStudy()">
@@ -279,12 +296,12 @@
         </div>
 
         <div class="stats" id="stats-text">Karte 0 von 0</div>
-        
+
         <!-- Aktiver Lernbereich -->
         <div id="learning-active-container">
             <div class="card-box">
                 <div id="study-category-tag" class="category-badge" style="display:none;"></div>
-                <div id="study-question" class="question-title">Keine Karten vorhanden. Füge zuerst welche hinzu!</div>
+                <div id="study-question" class="question-title">Lade Karten...</div>
             </div>
 
             <div id="input-section">
@@ -294,7 +311,6 @@
             </div>
 
             <div id="eval-section" style="display:none;">
-                <!-- Eigene Antwort anzeigen (falls vorhanden) -->
                 <div id="user-typed-display" class="user-typed-box" style="display:none;">
                     <strong>Deine Antwort:</strong>
                     <div id="user-typed-text" style="margin-top: 5px; white-space: pre-wrap;"></div>
@@ -323,40 +339,40 @@
 
     <!-- VERWALTUNGS-VIEW -->
     <div id="view-manage" class="view">
-        
+
         <!-- NEUE KARTE HINZUFÜGEN -->
         <div class="section-box" id="add-section">
             <h2>Neue Karte hinzufügen</h2>
-            
+
             <label for="input-cat">Kategorie (optional):</label>
             <input type="text" id="input-cat" placeholder="z.B. Signalsysteme, Bremse, PZB..." list="category-suggestions">
             <datalist id="category-suggestions"></datalist>
 
             <label for="input-q">Frage:</label>
             <input type="text" id="input-q" placeholder="z.B. Was bedeutet Signal Zs 3?">
-            
+
             <label for="input-a">Antwort:</label>
             <textarea id="input-a" placeholder="z.B. Geschwindigkeitsanzeiger..."></textarea>
-            
-            <button class="btn" onclick="addCard()">Karte hinzufügen</button>
+
+            <button class="btn" id="btn-add-card" onclick="addCard()">Karte hinzufügen</button>
         </div>
 
         <!-- KARTE BEARBEITEN -->
         <div class="section-box" id="edit-section" style="display: none; border-color: var(--warning);">
             <h2 style="color: var(--warning);">Karte bearbeiten</h2>
             <input type="hidden" id="edit-id">
-            
+
             <label for="edit-input-cat">Kategorie (optional):</label>
             <input type="text" id="edit-input-cat" placeholder="z.B. Signalsysteme..." list="category-suggestions">
 
             <label for="edit-input-q">Frage:</label>
             <input type="text" id="edit-input-q">
-            
+
             <label for="edit-input-a">Antwort:</label>
             <textarea id="edit-input-a"></textarea>
-            
+
             <div class="btn-row">
-                <button class="btn btn-warning" onclick="updateCard()">Änderungen speichern</button>
+                <button class="btn btn-warning" id="btn-update-card" onclick="updateCard()">Änderungen speichern</button>
                 <button class="btn" onclick="cancelEdit()" style="background:#777;">Abbrechen</button>
             </div>
         </div>
@@ -368,41 +384,120 @@
 
         <div class="backup-section">
             <button class="btn" onclick="exportData()" style="background:#555;">Export (JSON)</button>
-            <button class="btn" onclick="document.getElementById('import-file').click()" style="background:#555;">Import (JSON)</button>
+            <button class="btn" onclick="document.getElementById('import-file').click()" style="background:#555;">Import in Pool (JSON)</button>
             <input type="file" id="import-file" style="display:none" accept=".json" onchange="importData(event)">
         </div>
     </div>
 </div>
 
 <script>
-    let cards = JSON.parse(localStorage.getItem('tf_cards')) || [
-        { id: 1, cat: "Signalsysteme", q: "Was bedeutet das Signal Sh 1?", a: "Fahrverbot aufgehoben (Rangierfahrt erlaubt)." },
-        { id: 2, cat: "Betriebskunde", q: "Wann gilt ein Zug als besetzt?", a: "Wenn er mit Reisenden oder Gütern besetzt ist (bzw. im Sinne der Fplo entsprechend geführt wird)." }
-    ];
+    // =========================================================================
+    // HIER DEINE SUPABASE-ZUGANGSDATEN EINTRAGEN:
+    // Project Settings -> Data API / API Keys
+    // =========================================================================
+    const SUPABASE_URL = "https://grvsdskibhdsuyslukpc.supabase.co";
+    const SUPABASE_ANON_KEY = "sb_publishable_uQabj4YTdOQDdNWIz4F9Iw_3-etMSWf";
 
+    const hasSupabaseConfig =
+        SUPABASE_URL &&
+        SUPABASE_ANON_KEY &&
+        !SUPABASE_URL.startsWith("DEINE_") &&
+        !SUPABASE_ANON_KEY.startsWith("DEIN_");
+
+    const supabaseClient = hasSupabaseConfig
+        ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
+        : null;
+
+    let cards = [];
     let cardQueue = [];
     let currentQueueIndex = 0;
     let currentCardId = null;
     let initialTotalCards = 0;
     let mistakesCount = 0;
+    let isBusy = false;
 
-    function saveToStorage() {
-        localStorage.setItem('tf_cards', JSON.stringify(cards));
+    function setStatus(msg, isError = false) {
+        const el = document.getElementById("sync-status");
+        el.innerText = msg;
+        el.style.color = isError ? "#c62828" : "#2e7d32";
+    }
+
+    function setButtonsDisabled(disabled) {
+        isBusy = disabled;
+        const addBtn = document.getElementById("btn-add-card");
+        const updBtn = document.getElementById("btn-update-card");
+        if (addBtn) addBtn.disabled = disabled;
+        if (updBtn) updBtn.disabled = disabled;
+    }
+
+    async function loadCardsFromSupabase() {
+        if (!supabaseClient) {
+            setStatus("Noch nicht mit Supabase verbunden – bitte URL und Key im Code eintragen.", true);
+            cards = [];
+            updateCategoryOptions();
+            renderCardList();
+            initStudy();
+            return;
+        }
+
+        setStatus("Lade Fragenpool aus Supabase...");
+        const { data, error } = await supabaseClient
+            .from("cards")
+            .select("id, cat, q, a, updated_at")
+            .order("id", { ascending: true });
+
+        if (error) {
+            console.error("Supabase Load Error:", error);
+            setStatus("Fehler beim Laden aus Supabase: " + error.message, true);
+            return;
+        }
+
+        cards = data || [];
+        setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
         updateCategoryOptions();
+        renderCardList();
+        initStudy();
+    }
+
+    function subscribeToRealtime() {
+        if (!supabaseClient) return;
+
+        supabaseClient
+            .channel("public:cards-changes")
+            .on(
+                "postgres_changes",
+                { event: "*", schema: "public", table: "cards" },
+                async () => {
+                    const { data, error } = await supabaseClient
+                        .from("cards")
+                        .select("id, cat, q, a, updated_at")
+                        .order("id", { ascending: true });
+
+                    if (!error && data) {
+                        cards = data;
+                        setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool (live synchronisiert)`);
+                        updateCategoryOptions();
+                        if (document.getElementById("view-manage").classList.contains("active")) {
+                            renderCardList();
+                        }
+                    }
+                }
+            )
+            .subscribe();
     }
 
     function switchView(viewName) {
-        document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-        document.querySelectorAll('.nav button').forEach(b => b.classList.remove('active'));
-        
-        if (viewName === 'study') {
-            document.getElementById('view-study').classList.add('active');
-            document.getElementById('nav-study').classList.add('active');
+        document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+        document.querySelectorAll(".nav button").forEach(b => b.classList.remove("active"));
+
+        if (viewName === "study") {
+            document.getElementById("view-study").classList.add("active");
+            document.getElementById("nav-study").classList.add("active");
             updateCategoryOptions();
             initStudy();
         } else {
-            document.getElementById('view-manage').classList.add('active');
-            document.getElementById('nav-manage').classList.add('active');
+            document.getElementById("view-manage").classList.add("active");
+            document.getElementById("nav-manage").classList.add("active");
             cancelEdit();
             renderCardList();
             updateCategoryOptions();
@@ -418,23 +513,23 @@
 
     // --- KATEGORIEN AKTUALISIEREN ---
     function updateCategoryOptions() {
-        const categories = Array.from(new Set(cards.map(c => c.cat ? c.cat.trim() : "").filter(c => c !== "")));
-        
-        // Filter-Dropdown im Lernmodus
-        const filterSelect = document.getElementById('study-category-filter');
+        const categories = Array.from(
+            new Set(cards.map(c => (c.cat ? c.cat.trim() : "")).filter(c => c !== ""))
+        );
+
+        const filterSelect = document.getElementById("study-category-filter");
         const currentFilterVal = filterSelect.value;
         filterSelect.innerHTML = '<option value="ALL">Alle Kategorien</option>';
-        
+
         categories.forEach(cat => {
-            const opt = document.createElement('option');
+            const opt = document.createElement("option");
             opt.value = cat;
             opt.innerText = cat;
             filterSelect.appendChild(opt);
         });
 
-        // Option für nicht-kategorisierte Karten
         if (cards.some(c => !c.cat || c.cat.trim() === "")) {
-            const opt = document.createElement('option');
+            const opt = document.createElement("option");
             opt.value = "NONE";
             opt.innerText = "[Ohne Kategorie]";
             filterSelect.appendChild(opt);
@@ -444,11 +539,10 @@
             filterSelect.value = currentFilterVal;
         }
 
-        // Datalist für Autocomplete im Formular
-        const dataList = document.getElementById('category-suggestions');
+        const dataList = document.getElementById("category-suggestions");
         dataList.innerHTML = "";
         categories.forEach(cat => {
-            const opt = document.createElement('option');
+            const opt = document.createElement("option");
             opt.value = cat;
             dataList.appendChild(opt);
         });
@@ -456,8 +550,8 @@
 
     // --- LERNMODUS ---
     function initStudy() {
-        const selectedCat = document.getElementById('study-category-filter').value;
-        
+        const selectedCat = document.getElementById("study-category-filter").value;
+
         let filteredCards = cards;
         if (selectedCat !== "ALL") {
             if (selectedCat === "NONE") {
@@ -476,29 +570,38 @@
             cardQueue = [];
             initialTotalCards = 0;
         }
-        
+
         currentQueueIndex = 0;
-        
-        document.getElementById('learning-active-container').style.display = 'block';
-        document.getElementById('learning-finished-container').style.display = 'none';
-        
+
+        document.getElementById("learning-active-container").style.display = "block";
+        document.getElementById("learning-finished-container").style.display = "none";
+
         showCurrentCard();
     }
 
     function showCurrentCard() {
-        const qEl = document.getElementById('study-question');
-        const catTagEl = document.getElementById('study-category-tag');
-        const statsEl = document.getElementById('stats-text');
-        const inputSec = document.getElementById('input-section');
-        const evalSec = document.getElementById('eval-section');
-        const userAnswer = document.getElementById('user-answer');
+        const qEl = document.getElementById("study-question");
+        const catTagEl = document.getElementById("study-category-tag");
+        const statsEl = document.getElementById("stats-text");
+        const inputSec = document.getElementById("input-section");
+        const evalSec = document.getElementById("eval-section");
+        const userAnswer = document.getElementById("user-answer");
+
+        if (!hasSupabaseConfig) {
+            qEl.innerText = "Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY oben im Code eintragen.";
+            catTagEl.style.display = "none";
+            statsEl.innerText = "0 Karten";
+            inputSec.style.display = "none";
+            evalSec.style.display = "none";
+            return;
+        }
 
         if (cardQueue.length === 0) {
             qEl.innerText = "Keine passenden Karten für diese Kategorie vorhanden.";
-            catTagEl.style.display = 'none';
+            catTagEl.style.display = "none";
             statsEl.innerText = "0 Karten";
-            inputSec.style.display = 'none';
-            evalSec.style.display = 'none';
+            inputSec.style.display = "none";
+            evalSec.style.display = "none";
             return;
         }
 
@@ -510,38 +613,44 @@
         currentCardId = cardQueue[currentQueueIndex];
         const cardObj = cards.find(c => c.id === currentCardId);
 
-        // Kategorie-Badge anzeigen
+        if (!cardObj) {
+            currentQueueIndex++;
+            showCurrentCard();
+            return;
+        }
+
         if (cardObj.cat && cardObj.cat.trim() !== "") {
             catTagEl.innerText = cardObj.cat;
-            catTagEl.style.display = 'inline-block';
+            catTagEl.style.display = "inline-block";
         } else {
-            catTagEl.style.display = 'none';
+            catTagEl.style.display = "none";
         }
 
         statsEl.innerText = `Karte ${currentQueueIndex + 1} von ${cardQueue.length} (Verbleibend in dieser Runde)`;
         qEl.innerText = cardObj.q;
         userAnswer.value = "";
-        inputSec.style.display = 'block';
-        evalSec.style.display = 'none';
+        inputSec.style.display = "block";
+        evalSec.style.display = "none";
     }
 
     function showAnswer() {
         const cardObj = cards.find(c => c.id === currentCardId);
-        const userTyped = document.getElementById('user-answer').value.trim();
-        const userTypedDisplay = document.getElementById('user-typed-display');
-        const userTypedText = document.getElementById('user-typed-text');
+        if (!cardObj) return;
 
-        // Falls etwas getippt wurde, dieses gelb hervorgehoben anzeigen
+        const userTyped = document.getElementById("user-answer").value.trim();
+        const userTypedDisplay = document.getElementById("user-typed-display");
+        const userTypedText = document.getElementById("user-typed-text");
+
         if (userTyped !== "") {
             userTypedText.innerText = userTyped;
-            userTypedDisplay.style.display = 'block';
+            userTypedDisplay.style.display = "block";
         } else {
-            userTypedDisplay.style.display = 'none';
+            userTypedDisplay.style.display = "none";
         }
 
-        document.getElementById('study-correct-answer').innerText = cardObj.a;
-        document.getElementById('input-section').style.display = 'none';
-        document.getElementById('eval-section').style.display = 'block';
+        document.getElementById("study-correct-answer").innerText = cardObj.a;
+        document.getElementById("input-section").style.display = "none";
+        document.getElementById("eval-section").style.display = "block";
     }
 
     function answerCard(correct) {
@@ -549,37 +658,37 @@
             cardQueue.push(currentCardId);
             mistakesCount++;
         }
-        
+
         currentQueueIndex++;
         showCurrentCard();
     }
 
     function showFinishedScreen() {
-        document.getElementById('learning-active-container').style.display = 'none';
-        document.getElementById('stats-text').innerText = "Durchgang beendet";
-        
-        const finishedContainer = document.getElementById('learning-finished-container');
-        const statsInfo = document.getElementById('finished-stats');
-        
+        document.getElementById("learning-active-container").style.display = "none";
+        document.getElementById("stats-text").innerText = "Durchgang beendet";
+
+        const finishedContainer = document.getElementById("learning-finished-container");
+        const statsInfo = document.getElementById("finished-stats");
+
         statsInfo.innerHTML = `Du hast alle <strong>${initialTotalCards}</strong> Karten dieser Auswahl fehlerfrei abgeschlossen.<br>
                                Dafür waren <strong>${cardQueue.length}</strong> Versuche nötig (${mistakesCount} Wiederholungen).`;
-        
-        finishedContainer.style.display = 'block';
+
+        finishedContainer.style.display = "block";
     }
 
-    // --- VERWALTUNG ---
+    // --- VERWALTUNG (SUPABASE CRUD) ---
     function renderCardList() {
-        const container = document.getElementById('card-list-container');
+        const container = document.getElementById("card-list-container");
         container.innerHTML = "";
 
         if (cards.length === 0) {
-            container.innerHTML = '<div style="padding: 10px; text-align: center; color: #777;">Noch keine Karten.</div>';
+            container.innerHTML = '<div style="padding: 10px; text-align: center; color: #777;">Noch keine Karten im Pool.</div>';
             return;
         }
 
         cards.forEach((card, index) => {
-            const item = document.createElement('div');
-            item.className = 'card-item';
+            const item = document.createElement("div");
+            item.className = "card-item";
             const catPrefix = card.cat && card.cat.trim() !== "" ? `[${escapeHTML(card.cat)}] ` : "";
             item.innerHTML = `
                 <div style="flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px;">
@@ -594,128 +703,219 @@
         });
     }
 
-    function addCard() {
-        const cat = document.getElementById('input-cat').value.trim();
-        const q = document.getElementById('input-q').value.trim();
-        const a = document.getElementById('input-a').value.trim();
+    async function addCard() {
+        if (isBusy) return;
+        if (!supabaseClient) {
+            alert("Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY im Code eintragen.");
+            return;
+        }
+
+        const cat = document.getElementById("input-cat").value.trim();
+        const q = document.getElementById("input-q").value.trim();
+        const a = document.getElementById("input-a").value.trim();
 
         if (!q || !a) {
             alert("Bitte Frage und Antwort ausfüllen!");
             return;
         }
 
-        const newId = cards.length > 0 ? Math.max(...cards.map(c => c.id)) + 1 : 1;
-        cards.push({ id: newId, cat: cat, q: q, a: a });
+        setButtonsDisabled(true);
+        const { data, error } = await supabaseClient
+            .from("cards")
+            .insert([{ cat, q, a }])
+            .select()
+            .single();
+        setButtonsDisabled(false);
 
-        saveToStorage();
-        document.getElementById('input-cat').value = "";
-        document.getElementById('input-q').value = "";
-        document.getElementById('input-a').value = "";
+        if (error) {
+            console.error("Insert Error:", error);
+            alert("Fehler beim Speichern in Supabase: " + error.message);
+            return;
+        }
+
+        if (data) {
+            cards.push(data);
+        }
+
+        document.getElementById("input-cat").value = "";
+        document.getElementById("input-q").value = "";
+        document.getElementById("input-a").value = "";
+        setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
+        updateCategoryOptions();
         renderCardList();
-        initStudy();
-        alert("Neue Karte hinzugefügt!");
+        alert("Neue Karte im gemeinsamen Pool gespeichert!");
     }
 
     function startEditCard(id) {
         const card = cards.find(c => c.id === id);
         if (card) {
-            document.getElementById('edit-id').value = card.id;
-            document.getElementById('edit-input-cat').value = card.cat || "";
-            document.getElementById('edit-input-q').value = card.q;
-            document.getElementById('edit-input-a').value = card.a;
-            
-            document.getElementById('add-section').style.display = 'none';
-            document.getElementById('edit-section').style.display = 'block';
-            window.scrollTo({ top: 0, behavior: 'smooth' });
+            document.getElementById("edit-id").value = card.id;
+            document.getElementById("edit-input-cat").value = card.cat || "";
+            document.getElementById("edit-input-q").value = card.q;
+            document.getElementById("edit-input-a").value = card.a;
+
+            document.getElementById("add-section").style.display = "none";
+            document.getElementById("edit-section").style.display = "block";
+            window.scrollTo({ top: 0, behavior: "smooth" });
         }
     }
 
-    function updateCard() {
-        const id = parseInt(document.getElementById('edit-id').value);
-        const cat = document.getElementById('edit-input-cat').value.trim();
-        const q = document.getElementById('edit-input-q').value.trim();
-        const a = document.getElementById('edit-input-a').value.trim();
+    async function updateCard() {
+        if (isBusy) return;
+        if (!supabaseClient) {
+            alert("Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY im Code eintragen.");
+            return;
+        }
+
+        const id = Number(document.getElementById("edit-id").value);
+        const cat = document.getElementById("edit-input-cat").value.trim();
+        const q = document.getElementById("edit-input-q").value.trim();
+        const a = document.getElementById("edit-input-a").value.trim();
 
         if (!q || !a) {
             alert("Bitte Frage und Antwort ausfüllen!");
             return;
         }
 
-        const card = cards.find(c => c.id === id);
-        if (card) {
-            card.cat = cat;
-            card.q = q;
-            card.a = a;
-            saveToStorage();
-            renderCardList();
-            initStudy();
-            cancelEdit();
-            alert("Karte aktualisiert!");
+        setButtonsDisabled(true);
+        const { data, error } = await supabaseClient
+            .from("cards")
+            .update({ cat, q, a, updated_at: new Date().toISOString() })
+            .eq("id", id)
+            .select()
+            .single();
+        setButtonsDisabled(false);
+
+        if (error) {
+            console.error("Update Error:", error);
+            alert("Fehler beim Aktualisieren in Supabase: " + error.message);
+            return;
         }
+
+        const idx = cards.findIndex(c => c.id === id);
+        if (idx !== -1 && data) {
+            cards[idx] = data;
+        }
+
+        updateCategoryOptions();
+        renderCardList();
+        cancelEdit();
+        alert("Karte aktualisiert!");
     }
 
     function cancelEdit() {
-        document.getElementById('edit-id').value = "";
-        document.getElementById('edit-input-cat').value = "";
-        document.getElementById('edit-input-q').value = "";
-        document.getElementById('edit-input-a').value = "";
-        document.getElementById('edit-section').style.display = 'none';
-        document.getElementById('add-section').style.display = 'block';
+        document.getElementById("edit-id").value = "";
+        document.getElementById("edit-input-cat").value = "";
+        document.getElementById("edit-input-q").value = "";
+        document.getElementById("edit-input-a").value = "";
+        document.getElementById("edit-section").style.display = "none";
+        document.getElementById("add-section").style.display = "block";
     }
 
-    function deleteCard(id) {
-        if (confirm("Karte wirklich löschen?")) {
-            cards = cards.filter(c => c.id !== id);
-            saveToStorage();
-            renderCardList();
-            initStudy();
-            cancelEdit();
+    async function deleteCard(id) {
+        if (isBusy) return;
+        if (!supabaseClient) {
+            alert("Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY im Code eintragen.");
+            return;
         }
+
+        if (!confirm("Karte wirklich aus dem gemeinsamen Pool löschen?")) return;
+
+        setButtonsDisabled(true);
+        const { error } = await supabaseClient
+            .from("cards")
+            .delete()
+            .eq("id", id);
+        setButtonsDisabled(false);
+
+        if (error) {
+            console.error("Delete Error:", error);
+            alert("Fehler beim Löschen in Supabase: " + error.message);
+            return;
+        }
+
+        cards = cards.filter(c => c.id !== id);
+        setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
+        updateCategoryOptions();
+        renderCardList();
+        cancelEdit();
     }
 
     function exportData() {
-        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(cards, null, 2));
-        const downloadAnchor = document.createElement('a');
+        const exportPayload = cards.map(({ cat, q, a }) => ({ cat: cat || "", q, a }));
+        const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
+        const downloadAnchor = document.createElement("a");
         downloadAnchor.setAttribute("href", dataStr);
-        downloadAnchor.setAttribute("download", "tf_karteikarten_backup.json");
+        downloadAnchor.setAttribute("download", "karteikarten_pool_backup.json");
         document.body.appendChild(downloadAnchor);
         downloadAnchor.click();
         downloadAnchor.remove();
     }
 
     function importData(event) {
-        const fileReader = new FileReader();
-        if (event.target.files[0]) {
-            fileReader.readAsText(event.target.files[0], "UTF-8");
-            fileReader.onload = (e) => {
-                try {
-                    const imported = JSON.parse(e.target.result);
-                    if (Array.isArray(imported)) {
-                        cards = imported;
-                        saveToStorage();
-                        renderCardList();
-                        initStudy();
-                        cancelEdit();
-                        alert("Erfolgreich importiert!");
-                    } else {
-                        alert("Ungültiges Dateiformat.");
-                    }
-                } catch (err) {
-                    alert("Fehler beim Lesen der Datei.");
-                }
-            };
+        if (!supabaseClient) {
+            alert("Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY im Code eintragen.");
+            event.target.value = "";
+            return;
         }
+
+        const file = event.target.files[0];
+        if (!file) return;
+
+        const fileReader = new FileReader();
+        fileReader.readAsText(file, "UTF-8");
+        fileReader.onload = async (e) => {
+            try {
+                const imported = JSON.parse(e.target.result);
+                if (!Array.isArray(imported)) {
+                    alert("Ungültiges Dateiformat.");
+                    return;
+                }
+
+                const rowsToInsert = imported
+                    .filter(item => item && typeof item.q === "string" && typeof item.a === "string" && item.q.trim() && item.a.trim())
+                    .map(item => ({
+                        cat: typeof item.cat === "string" ? item.cat.trim() : "",
+                        q: item.q.trim(),
+                        a: item.a.trim()
+                    }));
+
+                if (rowsToInsert.length === 0) {
+                    alert("Keine gültigen Karten in der JSON-Datei gefunden.");
+                    return;
+                }
+
+                setButtonsDisabled(true);
+                const { error } = await supabaseClient
+                    .from("cards")
+                    .insert(rowsToInsert);
+                setButtonsDisabled(false);
+
+                if (error) {
+                    alert("Fehler beim Import in Supabase: " + error.message);
+                    return;
+                }
+
+                await loadCardsFromSupabase();
+                alert(`${rowsToInsert.length} Karten in den gemeinsamen Pool importiert!`);
+            } catch (err) {
+                setButtonsDisabled(false);
+                alert("Fehler beim Lesen der Datei.");
+            } finally {
+                event.target.value = "";
+            }
+        };
     }
 
     function escapeHTML(str) {
-        return str.replace(/[&<>'"]/g, 
-            tag => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[tag] || tag)
+        return String(str).replace(/[&<>'"]/g,
+            tag => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[tag] || tag)
         );
     }
 
-    // Initialisierung
-    updateCategoryOptions();
-    initStudy();
+    // Initialer Start
+    loadCardsFromSupabase();
+    subscribeToRealtime();
 </script>
 
 </body>
