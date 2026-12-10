@@ -122,6 +122,37 @@
             font-weight: bold;
             font-size: 1.1rem;
             margin-bottom: 10px;
+            white-space: pre-wrap;
+        }
+
+        .question-image {
+            max-width: 100%;
+            max-height: 360px;
+            object-fit: contain;
+            border-radius: 6px;
+            border: 1px solid #ddd;
+            margin-top: 10px;
+            align-self: center;
+            background: #fff;
+            cursor: zoom-in;
+        }
+
+        .preview-box {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #fff;
+            border: 1px dashed var(--border);
+            border-radius: 6px;
+            text-align: center;
+        }
+
+        .preview-box img {
+            max-width: 100%;
+            max-height: 220px;
+            object-fit: contain;
+            border-radius: 4px;
+            display: block;
+            margin: 0 auto 8px auto;
         }
 
         .category-badge {
@@ -136,7 +167,7 @@
             text-transform: uppercase;
         }
 
-        input[type="text"], textarea {
+        input[type="text"], input[type="file"], textarea {
             width: 100%;
             padding: 12px;
             border: 1px solid var(--border);
@@ -145,6 +176,7 @@
             margin-bottom: 15px;
             box-sizing: border-box;
             font-family: inherit;
+            background: #fff;
         }
 
         textarea {
@@ -176,6 +208,12 @@
         button.btn:disabled {
             opacity: 0.6;
             cursor: not-allowed;
+        }
+
+        .btn-small {
+            padding: 6px 12px !important;
+            font-size: 0.85rem !important;
+            width: auto !important;
         }
 
         .btn-row {
@@ -221,7 +259,7 @@
 
         /* Verwaltungsansicht */
         .card-list {
-            max-height: 250px;
+            max-height: 280px;
             overflow-y: auto;
             border: 1px solid var(--border);
             border-radius: 6px;
@@ -271,6 +309,27 @@
             padding: 15px;
             margin-bottom: 20px;
         }
+
+        /* Bild-Lightbox */
+        .lightbox {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.85);
+            z-index: 9999;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+            cursor: zoom-out;
+        }
+
+        .lightbox img {
+            max-width: 95%;
+            max-height: 95%;
+            object-fit: contain;
+            border-radius: 6px;
+            background: #fff;
+        }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
@@ -302,6 +361,7 @@
             <div class="card-box">
                 <div id="study-category-tag" class="category-badge" style="display:none;"></div>
                 <div id="study-question" class="question-title">Lade Karten...</div>
+                <img id="study-image" class="question-image" style="display:none;" alt="Fragenbild" onclick="openLightbox(this.src)">
             </div>
 
             <div id="input-section">
@@ -351,6 +411,13 @@
             <label for="input-q">Frage:</label>
             <input type="text" id="input-q" placeholder="z.B. Was bedeutet Signal Zs 3?">
 
+            <label for="input-img">Bild zur Frage (optional):</label>
+            <input type="file" id="input-img" accept="image/*" onchange="previewNewImage(event)">
+            <div id="add-img-preview-box" class="preview-box" style="display:none;">
+                <img id="add-img-preview" alt="Vorschau">
+                <button type="button" class="btn btn-danger btn-small" onclick="clearNewImage()">Bild entfernen</button>
+            </div>
+
             <label for="input-a">Antwort:</label>
             <textarea id="input-a" placeholder="z.B. Geschwindigkeitsanzeiger..."></textarea>
 
@@ -361,12 +428,22 @@
         <div class="section-box" id="edit-section" style="display: none; border-color: var(--warning);">
             <h2 style="color: var(--warning);">Karte bearbeiten</h2>
             <input type="hidden" id="edit-id">
+            <input type="hidden" id="edit-existing-img-url">
+            <input type="hidden" id="edit-existing-img-path">
+            <input type="hidden" id="edit-remove-img" value="false">
 
             <label for="edit-input-cat">Kategorie (optional):</label>
             <input type="text" id="edit-input-cat" placeholder="z.B. Signalsysteme..." list="category-suggestions">
 
             <label for="edit-input-q">Frage:</label>
             <input type="text" id="edit-input-q">
+
+            <label for="edit-input-img">Bild zur Frage (optional ersetzen oder neu hinzufügen):</label>
+            <input type="file" id="edit-input-img" accept="image/*" onchange="previewEditImage(event)">
+            <div id="edit-img-preview-box" class="preview-box" style="display:none;">
+                <img id="edit-img-preview" alt="Vorschau">
+                <button type="button" class="btn btn-danger btn-small" onclick="removeEditImage()">Bild entfernen</button>
+            </div>
 
             <label for="edit-input-a">Antwort:</label>
             <textarea id="edit-input-a"></textarea>
@@ -390,6 +467,11 @@
     </div>
 </div>
 
+<!-- Vollbild-Vorschau für Signalbilder -->
+<div id="image-lightbox" class="lightbox" onclick="closeLightbox()">
+    <img id="lightbox-img" alt="Vergrößertes Bild">
+</div>
+
 <script>
     // =========================================================================
     // HIER DEINE SUPABASE-ZUGANGSDATEN EINTRAGEN:
@@ -397,6 +479,7 @@
     // =========================================================================
     const SUPABASE_URL = "https://grvsdskibhdsuyslukpc.supabase.co";
     const SUPABASE_ANON_KEY = "sb_publishable_uQabj4YTdOQDdNWIz4F9Iw_3-etMSWf";
+    const STORAGE_BUCKET = "card-images";
 
     const hasSupabaseConfig =
         SUPABASE_URL &&
@@ -416,6 +499,17 @@
     let mistakesCount = 0;
     let isBusy = false;
 
+    function openLightbox(src) {
+        if (!src) return;
+        document.getElementById("lightbox-img").src = src;
+        document.getElementById("image-lightbox").style.display = "flex";
+    }
+
+    function closeLightbox() {
+        document.getElementById("image-lightbox").style.display = "none";
+        document.getElementById("lightbox-img").src = "";
+    }
+
     function setStatus(msg, isError = false) {
         const el = document.getElementById("sync-status");
         el.innerText = msg;
@@ -430,6 +524,84 @@
         if (updBtn) updBtn.disabled = disabled;
     }
 
+    // --- BILD-VORSCHAU & STORAGE-HILFSFUNKTIONEN ---
+    function previewNewImage(event) {
+        const file = event.target.files[0];
+        const box = document.getElementById("add-img-preview-box");
+        const img = document.getElementById("add-img-preview");
+        if (file) {
+            img.src = URL.createObjectURL(file);
+            box.style.display = "block";
+        } else {
+            box.style.display = "none";
+            img.src = "";
+        }
+    }
+
+    function clearNewImage() {
+        document.getElementById("input-img").value = "";
+        document.getElementById("add-img-preview").src = "";
+        document.getElementById("add-img-preview-box").style.display = "none";
+    }
+
+    function previewEditImage(event) {
+        const file = event.target.files[0];
+        const box = document.getElementById("edit-img-preview-box");
+        const img = document.getElementById("edit-img-preview");
+        if (file) {
+            img.src = URL.createObjectURL(file);
+            box.style.display = "block";
+            document.getElementById("edit-remove-img").value = "false";
+        }
+    }
+
+    function removeEditImage() {
+        document.getElementById("edit-input-img").value = "";
+        document.getElementById("edit-img-preview").src = "";
+        document.getElementById("edit-img-preview-box").style.display = "none";
+        document.getElementById("edit-remove-img").value = "true";
+    }
+
+    async function uploadImageToSupabase(file) {
+        const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
+        const filePath = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}.${ext}`;
+
+        const { error: uploadError } = await supabaseClient
+            .storage
+            .from(STORAGE_BUCKET)
+            .upload(filePath, file, {
+                cacheControl: "3600",
+                upsert: false,
+                contentType: file.type || "image/png"
+            });
+
+        if (uploadError) {
+            throw uploadError;
+        }
+
+        const { data } = supabaseClient
+            .storage
+            .from(STORAGE_BUCKET)
+            .getPublicUrl(filePath);
+
+        return {
+            img_url: data.publicUrl,
+            img_path: filePath
+        };
+    }
+
+    async function deleteImageFromSupabase(filePath) {
+        if (!filePath || !supabaseClient) return;
+        const { error } = await supabaseClient
+            .storage
+            .from(STORAGE_BUCKET)
+            .remove([filePath]);
+        if (error) {
+            console.warn("Konnte altes Bild nicht aus Storage löschen:", error.message);
+        }
+    }
+
+    // --- DATEN LADEN & REALTIME ---
     async function loadCardsFromSupabase() {
         if (!supabaseClient) {
             setStatus("Noch nicht mit Supabase verbunden – bitte URL und Key im Code eintragen.", true);
@@ -443,7 +615,7 @@
         setStatus("Lade Fragenpool aus Supabase...");
         const { data, error } = await supabaseClient
             .from("cards")
-            .select("id, cat, q, a, updated_at")
+            .select("id, cat, q, a, img_url, img_path, updated_at")
             .order("id", { ascending: true });
 
         if (error) {
@@ -470,7 +642,7 @@
                 async () => {
                     const { data, error } = await supabaseClient
                         .from("cards")
-                        .select("id, cat, q, a, updated_at")
+                        .select("id, cat, q, a, img_url, img_path, updated_at")
                         .order("id", { ascending: true });
 
                     if (!error && data) {
@@ -581,6 +753,7 @@
 
     function showCurrentCard() {
         const qEl = document.getElementById("study-question");
+        const imgEl = document.getElementById("study-image");
         const catTagEl = document.getElementById("study-category-tag");
         const statsEl = document.getElementById("stats-text");
         const inputSec = document.getElementById("input-section");
@@ -589,6 +762,7 @@
 
         if (!hasSupabaseConfig) {
             qEl.innerText = "Bitte zuerst SUPABASE_URL und SUPABASE_ANON_KEY oben im Code eintragen.";
+            imgEl.style.display = "none";
             catTagEl.style.display = "none";
             statsEl.innerText = "0 Karten";
             inputSec.style.display = "none";
@@ -598,6 +772,7 @@
 
         if (cardQueue.length === 0) {
             qEl.innerText = "Keine passenden Karten für diese Kategorie vorhanden.";
+            imgEl.style.display = "none";
             catTagEl.style.display = "none";
             statsEl.innerText = "0 Karten";
             inputSec.style.display = "none";
@@ -624,6 +799,14 @@
             catTagEl.style.display = "inline-block";
         } else {
             catTagEl.style.display = "none";
+        }
+
+        if (cardObj.img_url && cardObj.img_url.trim() !== "") {
+            imgEl.src = cardObj.img_url;
+            imgEl.style.display = "block";
+        } else {
+            imgEl.src = "";
+            imgEl.style.display = "none";
         }
 
         statsEl.innerText = `Karte ${currentQueueIndex + 1} von ${cardQueue.length} (Verbleibend in dieser Runde)`;
@@ -676,7 +859,7 @@
         finishedContainer.style.display = "block";
     }
 
-    // --- VERWALTUNG (SUPABASE CRUD) ---
+    // --- VERWALTUNG (SUPABASE CRUD + STORAGE) ---
     function renderCardList() {
         const container = document.getElementById("card-list-container");
         container.innerHTML = "";
@@ -690,9 +873,10 @@
             const item = document.createElement("div");
             item.className = "card-item";
             const catPrefix = card.cat && card.cat.trim() !== "" ? `[${escapeHTML(card.cat)}] ` : "";
+            const imgBadge = card.img_url && card.img_url.trim() !== "" ? "🖼️ " : "";
             item.innerHTML = `
                 <div style="flex-grow: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: 10px;">
-                    <strong>${index + 1}.</strong> <span style="color:var(--primary); font-weight:bold;">${catPrefix}</span>${escapeHTML(card.q)}
+                    <strong>${index + 1}.</strong> <span style="color:var(--primary); font-weight:bold;">${catPrefix}</span>${imgBadge}${escapeHTML(card.q)}
                 </div>
                 <div class="card-actions">
                     <button onclick="startEditCard(${card.id})" title="Bearbeiten">✏️</button>
@@ -713,6 +897,7 @@
         const cat = document.getElementById("input-cat").value.trim();
         const q = document.getElementById("input-q").value.trim();
         const a = document.getElementById("input-a").value.trim();
+        const imgFile = document.getElementById("input-img").files[0];
 
         if (!q || !a) {
             alert("Bitte Frage und Antwort ausfüllen!");
@@ -720,30 +905,45 @@
         }
 
         setButtonsDisabled(true);
-        const { data, error } = await supabaseClient
-            .from("cards")
-            .insert([{ cat, q, a }])
-            .select()
-            .single();
-        setButtonsDisabled(false);
+        let img_url = "";
+        let img_path = "";
 
-        if (error) {
-            console.error("Insert Error:", error);
-            alert("Fehler beim Speichern in Supabase: " + error.message);
-            return;
+        try {
+            if (imgFile) {
+                const uploaded = await uploadImageToSupabase(imgFile);
+                img_url = uploaded.img_url;
+                img_path = uploaded.img_path;
+            }
+
+            const { data, error } = await supabaseClient
+                .from("cards")
+                .insert([{ cat, q, a, img_url, img_path }])
+                .select()
+                .single();
+
+            if (error) {
+                if (img_path) await deleteImageFromSupabase(img_path);
+                throw error;
+            }
+
+            if (data) {
+                cards.push(data);
+            }
+
+            document.getElementById("input-cat").value = "";
+            document.getElementById("input-q").value = "";
+            document.getElementById("input-a").value = "";
+            clearNewImage();
+            setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
+            updateCategoryOptions();
+            renderCardList();
+            alert("Neue Karte im gemeinsamen Pool gespeichert!");
+        } catch (err) {
+            console.error("Add Card Error:", err);
+            alert("Fehler beim Speichern in Supabase: " + (err.message || err));
+        } finally {
+            setButtonsDisabled(false);
         }
-
-        if (data) {
-            cards.push(data);
-        }
-
-        document.getElementById("input-cat").value = "";
-        document.getElementById("input-q").value = "";
-        document.getElementById("input-a").value = "";
-        setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
-        updateCategoryOptions();
-        renderCardList();
-        alert("Neue Karte im gemeinsamen Pool gespeichert!");
     }
 
     function startEditCard(id) {
@@ -753,6 +953,20 @@
             document.getElementById("edit-input-cat").value = card.cat || "";
             document.getElementById("edit-input-q").value = card.q;
             document.getElementById("edit-input-a").value = card.a;
+            document.getElementById("edit-existing-img-url").value = card.img_url || "";
+            document.getElementById("edit-existing-img-path").value = card.img_path || "";
+            document.getElementById("edit-remove-img").value = "false";
+            document.getElementById("edit-input-img").value = "";
+
+            const previewBox = document.getElementById("edit-img-preview-box");
+            const previewImg = document.getElementById("edit-img-preview");
+            if (card.img_url && card.img_url.trim() !== "") {
+                previewImg.src = card.img_url;
+                previewBox.style.display = "block";
+            } else {
+                previewImg.src = "";
+                previewBox.style.display = "none";
+            }
 
             document.getElementById("add-section").style.display = "none";
             document.getElementById("edit-section").style.display = "block";
@@ -771,6 +985,10 @@
         const cat = document.getElementById("edit-input-cat").value.trim();
         const q = document.getElementById("edit-input-q").value.trim();
         const a = document.getElementById("edit-input-a").value.trim();
+        const newImgFile = document.getElementById("edit-input-img").files[0];
+        const removeImg = document.getElementById("edit-remove-img").value === "true";
+        const oldImgUrl = document.getElementById("edit-existing-img-url").value;
+        const oldImgPath = document.getElementById("edit-existing-img-path").value;
 
         if (!q || !a) {
             alert("Bitte Frage und Antwort ausfüllen!");
@@ -778,29 +996,59 @@
         }
 
         setButtonsDisabled(true);
-        const { data, error } = await supabaseClient
-            .from("cards")
-            .update({ cat, q, a, updated_at: new Date().toISOString() })
-            .eq("id", id)
-            .select()
-            .single();
-        setButtonsDisabled(false);
+        let img_url = oldImgUrl;
+        let img_path = oldImgPath;
+        let newlyUploadedPath = "";
 
-        if (error) {
-            console.error("Update Error:", error);
-            alert("Fehler beim Aktualisieren in Supabase: " + error.message);
-            return;
+        try {
+            if (newImgFile) {
+                const uploaded = await uploadImageToSupabase(newImgFile);
+                img_url = uploaded.img_url;
+                img_path = uploaded.img_path;
+                newlyUploadedPath = uploaded.img_path;
+            } else if (removeImg) {
+                img_url = "";
+                img_path = "";
+            }
+
+            const { data, error } = await supabaseClient
+                .from("cards")
+                .update({
+                    cat,
+                    q,
+                    a,
+                    img_url,
+                    img_path,
+                    updated_at: new Date().toISOString()
+                })
+                .eq("id", id)
+                .select()
+                .single();
+
+            if (error) {
+                if (newlyUploadedPath) await deleteImageFromSupabase(newlyUploadedPath);
+                throw error;
+            }
+
+            if ((newImgFile || removeImg) && oldImgPath) {
+                await deleteImageFromSupabase(oldImgPath);
+            }
+
+            const idx = cards.findIndex(c => c.id === id);
+            if (idx !== -1 && data) {
+                cards[idx] = data;
+            }
+
+            updateCategoryOptions();
+            renderCardList();
+            cancelEdit();
+            alert("Karte aktualisiert!");
+        } catch (err) {
+            console.error("Update Card Error:", err);
+            alert("Fehler beim Aktualisieren in Supabase: " + (err.message || err));
+        } finally {
+            setButtonsDisabled(false);
         }
-
-        const idx = cards.findIndex(c => c.id === id);
-        if (idx !== -1 && data) {
-            cards[idx] = data;
-        }
-
-        updateCategoryOptions();
-        renderCardList();
-        cancelEdit();
-        alert("Karte aktualisiert!");
     }
 
     function cancelEdit() {
@@ -808,6 +1056,12 @@
         document.getElementById("edit-input-cat").value = "";
         document.getElementById("edit-input-q").value = "";
         document.getElementById("edit-input-a").value = "";
+        document.getElementById("edit-existing-img-url").value = "";
+        document.getElementById("edit-existing-img-path").value = "";
+        document.getElementById("edit-remove-img").value = "false";
+        document.getElementById("edit-input-img").value = "";
+        document.getElementById("edit-img-preview").src = "";
+        document.getElementById("edit-img-preview-box").style.display = "none";
         document.getElementById("edit-section").style.display = "none";
         document.getElementById("add-section").style.display = "block";
     }
@@ -820,6 +1074,8 @@
         }
 
         if (!confirm("Karte wirklich aus dem gemeinsamen Pool löschen?")) return;
+
+        const targetCard = cards.find(c => c.id === id);
 
         setButtonsDisabled(true);
         const { error } = await supabaseClient
@@ -834,6 +1090,10 @@
             return;
         }
 
+        if (targetCard && targetCard.img_path) {
+            await deleteImageFromSupabase(targetCard.img_path);
+        }
+
         cards = cards.filter(c => c.id !== id);
         setStatus(`Verbunden · ${cards.length} Karten im gemeinsamen Pool`);
         updateCategoryOptions();
@@ -842,7 +1102,13 @@
     }
 
     function exportData() {
-        const exportPayload = cards.map(({ cat, q, a }) => ({ cat: cat || "", q, a }));
+        const exportPayload = cards.map(({ cat, q, a, img_url, img_path }) => ({
+            cat: cat || "",
+            q,
+            a,
+            img_url: img_url || "",
+            img_path: img_path || ""
+        }));
         const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
         const downloadAnchor = document.createElement("a");
         downloadAnchor.setAttribute("href", dataStr);
@@ -877,7 +1143,9 @@
                     .map(item => ({
                         cat: typeof item.cat === "string" ? item.cat.trim() : "",
                         q: item.q.trim(),
-                        a: item.a.trim()
+                        a: item.a.trim(),
+                        img_url: typeof item.img_url === "string" ? item.img_url.trim() : "",
+                        img_path: typeof item.img_path === "string" ? item.img_path.trim() : ""
                     }));
 
                 if (rowsToInsert.length === 0) {
