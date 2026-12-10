@@ -590,8 +590,27 @@
         };
     }
 
-    async function deleteImageFromSupabase(filePath) {
+    async function deleteImageFromSupabaseIfUnused(filePath, fileUrl = "") {
         if (!filePath || !supabaseClient) return;
+
+        // Prüfen, ob noch irgendeine Karte in der DB diesen Pfad oder diese URL nutzt
+        let query = supabaseClient.from("cards").select("id", { count: "exact", head: true });
+        if (fileUrl) {
+            query = query.or(`img_path.eq.${filePath},img_url.eq.${fileUrl}`);
+        } else {
+            query = query.eq("img_path", filePath);
+        }
+
+        const { count, error: checkErr } = await query;
+        if (checkErr) {
+            console.warn("Konnte Bildreferenzen nicht prüfen, lösche sicherheitshalber nicht:", checkErr.message);
+            return;
+        }
+
+        if ((count || 0) > 0) {
+            return; // Bild wird noch von mindestens einer anderen Karte verwendet
+        }
+
         const { error } = await supabaseClient
             .storage
             .from(STORAGE_BUCKET)
@@ -922,7 +941,7 @@
                 .single();
 
             if (error) {
-                if (img_path) await deleteImageFromSupabase(img_path);
+                if (img_path) await deleteImageFromSupabaseIfUnused(img_path);
                 throw error;
             }
 
@@ -1026,12 +1045,12 @@
                 .single();
 
             if (error) {
-                if (newlyUploadedPath) await deleteImageFromSupabase(newlyUploadedPath);
+                if (newlyUploadedPath) await deleteImageFromSupabaseIfUnused(newlyUploadedPath);
                 throw error;
             }
 
             if ((newImgFile || removeImg) && oldImgPath) {
-                await deleteImageFromSupabase(oldImgPath);
+                await deleteImageFromSupabaseIfUnused(oldImgPath, oldImgUrl);
             }
 
             const idx = cards.findIndex(c => c.id === id);
@@ -1091,7 +1110,7 @@
         }
 
         if (targetCard && targetCard.img_path) {
-            await deleteImageFromSupabase(targetCard.img_path);
+            await deleteImageFromSupabaseIfUnused(targetCard.img_path, targetCard.img_url);
         }
 
         cards = cards.filter(c => c.id !== id);
@@ -1154,14 +1173,9 @@
                 throw delError;
             }
 
-            if (duplicateImgPaths.length > 0) {
-                const { error: imgErr } = await supabaseClient
-                    .storage
-                    .from(STORAGE_BUCKET)
-                    .remove(duplicateImgPaths);
-                if (imgErr) {
-                    console.warn("Konnte doppelte Bilder nicht aus Storage löschen:", imgErr.message);
-                }
+            const uniquePathsToCheck = Array.from(new Set(duplicateImgPaths));
+            for (const path of uniquePathsToCheck) {
+                await deleteImageFromSupabaseIfUnused(path);
             }
         }
 
